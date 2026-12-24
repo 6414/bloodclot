@@ -1,0 +1,401 @@
+namespace bloodclot
+
+priv fn clamp_score(n: i64) -> u64 {
+    if n < 0 { return 0 }
+    if n > 100 { return 100 }
+    n.to_u64()
+}
+
+priv fn push_flag(mut flags: Vec<Flag>, code: str, title: str, detail: str, receipt: str, severity: str) {
+    flags.push(Flag { code: code.clone(), title: title.clone(), detail: detail.clone(), receipt: receipt.clone(), severity: severity.clone() })
+}
+
+priv fn nonempty_receipt(primary: str, fallback: str) -> str {
+    if primary.len() > 0 { primary.clone() } else { fallback.clone() }
+}
+
+priv fn counts_for_score(h: HolderIn, exclude: bool) -> bool {
+    if !exclude { return true }
+    !is_vault(h.kind)
+}
+
+priv fn scope_label(exclude: bool) -> str {
+    if exclude { " ex-LP" } else { "" }
+}
+
+pub fn analyze(input: ScanIn) -> ScanOut {
+    if input.mint.len() == 0 {
+        return ScanOut { ok: false, error: "missing mint" }
+    }
+
+    let holders = input.holders
+    let n = holders.len()
+    let exclude = input.exclude_vaults
+    let bps_list: Vec<u64> = []
+    let holders_sum_bps: u64 = 0
+    let vault_bps: u64 = 0
+    let vault_count: u64 = 0
+    for h in holders {
+        let bps = bps_of(h.amount, input.supply)
+        bps_list.push(bps)
+        holders_sum_bps += bps
+        if is_vault(h.kind) {
+            vault_bps += bps
+            vault_count += 1
+        }
+    }
+
+    let ids = cluster_holders(holders, input.edges)
+    let sizes = cluster_sizes(ids)
+
+    let top1_bps: u64 = 0
+    let top_index: u64 = 0
+    let found_top = false
+    let scored_n: u64 = 0
+    for i in 0..n {
+        if counts_for_score(holders[i], exclude) {
+            scored_n += 1
+            if !found_top {
+                top1_bps = bps_list[i]
+                top_index = i
+                found_top = true
+            }
+        }
+    }
+
+    let top10_bps: u64 = 0
+    let taken: u64 = 0
+    for i in 0..n {
+        if taken >= 10 { break }
+        if counts_for_score(holders[i], exclude) {
+            top10_bps += bps_list[i]
+            taken += 1
+        }
+    }
+
+    // Cluster supply
+    let cluster_bps: Vec<u64> = []
+    for _ in 0..sizes.len() { cluster_bps.push(0) }
+    for i in 0..n {
+        let cid = ids[i]
+        cluster_bps[cid] = cluster_bps[cid] + bps_list[i]
+    }
+
+    let largest_cluster_bps: u64 = 0
+    let largest_cluster_id: u64 = 0
+    let linked_cluster_count: u64 = 0
+    let linked_wallets: u64 = 0
+    let trace_complete = input.holders_requested > 0 && input.holders_traced * 2 >= input.holders_requested
+    let trace_status = if input.holders_requested == 0 {
+        "open"
+    } else if trace_complete {
+        "complete"
+    } else {
+        "incomplete"
+    }
+    for cid in 0..sizes.len() {
+        if sizes[cid] >= 2 {
+            linked_cluster_count += 1
+            linked_wallets += sizes[cid]
+            if cluster_bps[cid] > largest_cluster_bps {
+                largest_cluster_bps = cluster_bps[cid]
+                largest_cluster_id = cid
+            }
+        }
+    }
+
+    let mint_live = input.mint_authority.len() > 0
+    let freeze_live = input.freeze_authority.len() > 0
+
+    let liq = input.liquidity_usd
+    let liquidity_health = if liq <= 0.0 {
+        "unknown"
+    } else if liq < 5000.0 {
+        "critical"
+    } else if liq < 25000.0 {
+        "thin"
+    } else {
+        "healthy"
+    }
+
+    // Coin score
+    let coin: i64 = 100
+    if mint_live { coin -= 28 }
+    if freeze_live { coin -= 22 }
+    if top1_bps >= 3000 { coin -= 25 } else if top1_bps >= 1500 { coin -= 12 } else if top1_bps >= 800 { coin -= 6 }
+    if top10_bps >= 7000 { coin -= 20 } else if top10_bps >= 5000 { coin -= 12 } else if top10_bps >= 3500 { coin -= 6 }
+    if largest_cluster_bps >= 2500 { coin -= 22 } else if largest_cluster_bps >= 1200 { coin -= 12 } else if largest_cluster_bps >= 600 { coin -= 6 }
+    if liquidity_health == "unknown" { coin -= 10 }
+    else if liquidity_health == "critical" { coin -= 18 }
+    else if liquidity_health == "thin" { coin -= 8 }
+    if scored_n == 0 { coin -= 20 }
+    let coin_score = clamp_score(coin)
+
+    let narrative_eval = evaluate_narrative(input)
+    let narrative_score = narrative_eval.score
+
+    let total_score = (coin_score * 60 + narrative_score * 40) / 100
+
+    let red: Vec<Flag> = []
+    let green: Vec<Flag> = []
+    let mint_rcpt = nonempty_receipt(input.mint_receipt, "")
+    let pair_rcpt = nonempty_receipt(input.pair_receipt, input.market_receipt)
+    let scope = scope_label(exclude)
+
+    if mint_live {
+        push_flag(mut red, "mint_authority", "Mint authority still live", "New supply can still be minted. Receipt is the mint account.", mint_rcpt, "high")
+    } else {
+        push_flag(mut green, "mint_revoked", "Mint authority revoked", "The mint account shows no mint authority.", mint_rcpt, "good")
+    }
+    if freeze_live {
+        push_flag(mut red, "freeze_authority", "Freeze authority still live", "Token accounts can still be frozen. Receipt is the mint account.", mint_rcpt, "high")
+    } else {
+        push_flag(mut green, "freeze_revoked", "Freeze authority revoked", "The mint account shows no freeze authority.", mint_rcpt, "good")
+    }
+    if top1_bps >= 1500 {
+        let rcpt = if found_top { nonempty_receipt(holders[top_index].owner_receipt, holders[top_index].token_receipt) } else { mint_rcpt }
+        push_flag(mut red, "top_holder", "Single-holder dominance", "Top holder${scope} controls ${pct_label(top1_bps)} of supply.", rcpt, "high")
+    } else if found_top {
+        push_flag(mut green, "top_holder_ok", "No single-holder dominance", "Top holder${scope} is ${pct_label(top1_bps)} of supply.", nonempty_receipt(holders[top_index].owner_receipt, mint_rcpt), "good")
+    }
+    if top10_bps >= 5000 {
+        push_flag(mut red, "top10", "Top-10 concentration", "Top 10 holders${scope} control ${pct_label(top10_bps)} of supply.", nonempty_receipt(input.holder_source_receipt, mint_rcpt), "warn")
+    } else if found_top {
+        push_flag(mut green, "top10_ok", "Top-10 concentration contained", "Top 10 holders${scope} control ${pct_label(top10_bps)} of supply.", nonempty_receipt(input.holder_source_receipt, mint_rcpt), "good")
+    }
+    if largest_cluster_bps >= 1200 {
+        let rcpt = if n > 0 { nonempty_receipt(holders[0].funder_receipt, input.holder_source_receipt) } else { mint_rcpt }
+        push_flag(mut red, "clotted", "Linked wallet clot", "Largest linked clot holds ${pct_label(largest_cluster_bps)} of supply.", rcpt, "high")
+    } else if trace_complete && linked_cluster_count == 0 && input.holders_traced > 0 {
+        push_flag(mut green, "no_bundle", "No linked insider clot", "Traced top holders did not share a verified funder, fee payer, launch slot, or transfer edge.", nonempty_receipt(input.holder_source_receipt, mint_rcpt), "good")
+    }
+    if liquidity_health == "critical" || liquidity_health == "thin" {
+        push_flag(mut red, "liquidity", "Thin liquidity", "Visible pool liquidity is below the healthy band.", pair_rcpt, "warn")
+    } else if liquidity_health == "healthy" {
+        push_flag(mut green, "liquidity_ok", "Liquidity present", "Visible pool liquidity cleared the healthy band.", pair_rcpt, "good")
+    }
+    if input.website_status == "live" {
+        push_flag(mut green, "site_live", "Website reachable", "Project website responded successfully.", nonempty_receipt(input.website_receipt, input.website), "good")
+    } else if input.website_status == "blocked" {
+        push_flag(mut red, "site_blocked", "Website blocked the checker", "The host answered, but the checker was refused. Status is blocked, not confirmed dead.", nonempty_receipt(input.website_receipt, input.website), "warn")
+    } else if input.website_status == "unverified" {
+        push_flag(mut red, "site_unverified", "Website metadata unverified", "Public metadata endpoints did not return a project website in time.", nonempty_receipt(input.market_receipt, pair_rcpt), "warn")
+    } else if input.website.len() > 0 {
+        push_flag(mut red, "site_down", "Website not live", "Website status: ${input.website_status}.", nonempty_receipt(input.website_receipt, input.website), "warn")
+    } else {
+        push_flag(mut red, "site_missing", "No website on record", "DexScreener and GeckoTerminal listed no project website.", nonempty_receipt(input.market_receipt, pair_rcpt), "warn")
+    }
+    let domain_age_days: u64 = 0
+    if input.domain_created_unix > 0 && input.now_unix > input.domain_created_unix {
+        domain_age_days = (input.now_unix - input.domain_created_unix) / 86400
+        if domain_age_days < 30 {
+            push_flag(mut red, "domain_young", "Young domain", "Domain registered ${domain_age_days} days ago.", input.rdap_receipt, "warn")
+        } else {
+            push_flag(mut green, "domain_age", "Domain age verified", "Domain registered ${domain_age_days} days ago.", input.rdap_receipt, "good")
+        }
+    } else if input.domain.len() > 0 {
+        push_flag(mut red, "domain_unknown", "Domain age unverified", "RDAP did not return a registration date.", nonempty_receipt(input.rdap_receipt, input.website), "warn")
+    }
+    if input.github_url.len() > 0 {
+        if input.github_pushed_unix > 0 && input.now_unix > input.github_pushed_unix && (input.now_unix - input.github_pushed_unix) <= 90 * 86400 {
+            push_flag(mut green, "github_active", "GitHub recently active", "Linked repository shows a recent push. Stars: ${input.github_stars}.", input.github_receipt, "good")
+        } else {
+            push_flag(mut red, "github_quiet", "GitHub quiet or unverified", "Linked repository has no recent verified push.", nonempty_receipt(input.github_receipt, input.github_url), "warn")
+        }
+    }
+    if input.website_status == "unverified" {
+        push_flag(mut red, "social_unverified", "Social metadata unverified", "Public metadata endpoints did not return social links in time.", nonempty_receipt(input.market_receipt, pair_rcpt), "warn")
+    } else if input.twitter.len() == 0 && input.telegram.len() == 0 {
+        push_flag(mut red, "social_missing", "No social links", "No X or Telegram link was present in public metadata.", nonempty_receipt(input.market_receipt, pair_rcpt), "warn")
+    } else {
+        push_flag(mut green, "social_present", "Social links present", "Public metadata includes a social link.", nonempty_receipt(input.market_receipt, pair_rcpt), "good")
+    }
+    if trace_status == "incomplete" {
+        push_flag(mut red, "trace_incomplete", "TRACE INCOMPLETE", "TRACE INCOMPLETE (${input.holders_traced}/${input.holders_requested} traced). Cluster score stays unverified until at least half of the non-LP top holders are traced.", nonempty_receipt(input.holder_source_receipt, mint_rcpt), "warn")
+    } else if input.holders_rate_limited > 0 {
+        push_flag(mut red, "partial_trace", "Partial holder trace", "Traced ${input.holders_traced} of ${input.holders_requested} top holders; ${input.holders_rate_limited} were rate-limited.", nonempty_receipt(input.holder_source_receipt, mint_rcpt), "warn")
+    }
+    if exclude && vault_count > 0 {
+        push_flag(mut green, "vaults_excluded", "LP and burn vaults excluded", "${vault_count} LP or burn vaults holding ${pct_label(vault_bps)} were left out of concentration.", nonempty_receipt(input.holder_source_receipt, mint_rcpt), "good")
+    }
+
+    // Verdict priority: LARP, CLOTTED, SKETCHY, CAUTION, CLEAN
+    let verdict = "CLEAN"
+    let young_domain = input.domain_created_unix > 0 && input.now_unix > input.domain_created_unix && (input.now_unix - input.domain_created_unix) < 30 * 86400
+    let weak_narrative = narrative_score < 40 && input.website_status != "unverified" && input.website_status != "blocked" && (input.website_status != "live" || young_domain || input.website.len() == 0)
+    if weak_narrative {
+        verdict = "LARP"
+    } else if largest_cluster_bps >= 2000 {
+        verdict = "CLOTTED"
+    } else if mint_live || freeze_live || top1_bps >= 2500 || coin_score < 45 {
+        verdict = "SKETCHY"
+    } else if total_score < 70 || red.len() > 2 || trace_status == "incomplete" {
+        verdict = "CAUTION"
+    }
+
+    let thesis = "Top 10 hold ${pct_label(top10_bps)}${scope}"
+    if linked_cluster_count > 0 {
+        thesis = "${thesis}; ${linked_wallets} linked wallets share ${linked_cluster_count} clot"
+        if linked_cluster_count != 1 { thesis = "${thesis}s" }
+    }
+    if trace_status == "incomplete" {
+        thesis = "${thesis}; TRACE INCOMPLETE (${input.holders_traced}/${input.holders_requested} traced)"
+    } else if linked_cluster_count == 0 && trace_complete {
+        thesis = "${thesis}; traced holders share no verified link"
+    } else if linked_cluster_count == 0 {
+        thesis = "${thesis}; funding trace still open"
+    }
+    if domain_age_days >= 60 {
+        let months = domain_age_days / 30
+        thesis = "${thesis}; domain is ${months} months old"
+    } else if domain_age_days > 0 {
+        thesis = "${thesis}; domain is ${domain_age_days} days old"
+    } else if input.website_status == "live" {
+        thesis = "${thesis}; site is live"
+    } else if input.website_status == "missing" || input.website.len() == 0 {
+        thesis = "${thesis}; no project site on record"
+    }
+
+    let nodes: Vec<NodeOut> = []
+    for i in 0..n {
+        let cid = ids[i]
+        let linked = sizes[cid] >= 2
+        nodes.push(NodeOut {
+            id: holders[i].owner.clone(),
+            owner: holders[i].owner.clone(),
+            token_account: holders[i].token_account.clone(),
+            rank: holders[i].rank,
+            amount: holders[i].amount.clone(),
+            bps: bps_list[i],
+            pct: pct_label(bps_list[i]),
+            cluster_id: cid,
+            linked,
+            kind: holders[i].kind.clone(),
+            label: holders[i].label.clone(),
+            funder: holders[i].funder.clone(),
+            traced: holders[i].traced,
+            rate_limited: holders[i].rate_limited,
+            owner_receipt: holders[i].owner_receipt.clone(),
+            token_receipt: holders[i].token_receipt.clone(),
+            funder_receipt: holders[i].funder_receipt.clone()
+        })
+    }
+
+    let edges_out: Vec<EdgeOut> = []
+    for e in input.edges {
+        edges_out.push(EdgeOut { a: e.a.clone(), b: e.b.clone(), kind: e.kind.clone(), receipt: e.receipt.clone() })
+    }
+    // Also emit shared-funder edges so the map can draw them.
+    for i in 0..n {
+        if !is_linkable(holders[i]) || holders[i].funder.len() == 0 { continue }
+        for j in (i + 1)..n {
+            if holders[j].funder == holders[i].funder && is_linkable(holders[j]) {
+                edges_out.push(EdgeOut {
+                    a: holders[i].owner.clone(),
+                    b: holders[j].owner.clone(),
+                    kind: "shared_funder",
+                    receipt: nonempty_receipt(holders[i].funder_receipt, holders[j].funder_receipt)
+                })
+            }
+        }
+    }
+
+    let clusters: Vec<ClusterOut> = []
+    for cid in 0..sizes.len() {
+        let members: Vec<str> = []
+        let receipt = ""
+        for i in 0..n {
+            if ids[i] == cid {
+                members.push(holders[i].owner.clone())
+                if receipt.len() == 0 {
+                    receipt = nonempty_receipt(holders[i].funder_receipt, holders[i].owner_receipt)
+                }
+            }
+        }
+        let linked = sizes[cid] >= 2
+        clusters.push(ClusterOut {
+            id: cid,
+            size: sizes[cid],
+            bps: cluster_bps[cid],
+            pct: pct_label(cluster_bps[cid]),
+            linked,
+            kind: if linked { "linked" } else { "independent" },
+            members,
+            receipt
+        })
+    }
+
+    let trace_note = if trace_status == "incomplete" {
+        "TRACE INCOMPLETE (${input.holders_traced}/${input.holders_requested} traced). Cluster evidence is unverified, not a clean zero. ${input.rpc_note}"
+    } else if input.holders_rate_limited > 0 {
+        "Traced ${input.holders_traced} of ${input.holders_requested} top holders; ${input.holders_rate_limited} rate-limited. ${input.rpc_note}"
+    } else if input.holders_requested > 0 {
+        "Traced ${input.holders_traced} of ${input.holders_requested} top holders from token-account history. ${input.rpc_note}"
+    } else {
+        input.rpc_note.clone()
+    }
+
+    ScanOut {
+        ok: true,
+        mint: input.mint.clone(),
+        name: input.name.clone(),
+        symbol: input.symbol.clone(),
+        verdict,
+        coin_score,
+        narrative_score,
+        total_score,
+        top10_bps,
+        top1_bps,
+        holders_sum_bps,
+        largest_cluster_bps,
+        largest_cluster_id,
+        linked_cluster_count,
+        mint_authority_live: mint_live,
+        freeze_authority_live: freeze_live,
+        liquidity_health,
+        liquidity_usd: input.liquidity_usd,
+        volume_24h_usd: input.volume_24h_usd,
+        price_usd: input.price_usd,
+        nodes,
+        edges: edges_out,
+        clusters,
+        red_flags: red,
+        green_flags: green,
+        holders_requested: input.holders_requested,
+        holders_traced: input.holders_traced,
+        holders_rate_limited: input.holders_rate_limited,
+        trace_complete,
+        trace_status: trace_status.clone(),
+        linked_wallet_count: linked_wallets,
+        holder_source: input.holder_source.clone(),
+        holder_source_receipt: input.holder_source_receipt.clone(),
+        trace_note,
+        narrative_archetype: narrative_eval.archetype.clone(),
+        narrative_brief: narrative_eval.brief.clone(),
+        narrative_strong: narrative_eval.strong,
+        narrative_weak: narrative_eval.weak,
+        mint_receipt: input.mint_receipt.clone(),
+        pair_receipt: input.pair_receipt.clone(),
+        market_receipt: input.market_receipt.clone(),
+        website: input.website.clone(),
+        website_status: input.website_status.clone(),
+        domain: input.domain.clone(),
+        github_url: input.github_url.clone(),
+        twitter: input.twitter.clone(),
+        telegram: input.telegram.clone(),
+        thesis,
+        exclude_vaults: exclude,
+        vault_bps,
+        vault_count,
+        domain_age_days
+    }
+}
+
+pub fn analyze_json(text: str) -> str {
+    let decoded = try std.json.decode<ScanIn>(text)
+    if decoded is .Err {
+        return "{\"ok\":false,\"error\":\"malformed payload\"}"
+    }
+    let parsed = std.json.decode<ScanIn>(text) ?? ScanIn {}
+    std.json.encode(analyze(parsed))
+}

@@ -1,0 +1,111 @@
+namespace bloodclot
+
+priv fn find_root(mut parent: Vec<u64>, i: u64) -> u64 {
+    let x = i
+    while parent[x] != x {
+        let p = parent[x]
+        parent[x] = parent[p]
+        x = parent[x]
+    }
+    x
+}
+
+priv fn unite(mut parent: Vec<u64>, a: u64, b: u64) {
+    let ra = find_root(mut parent, a)
+    let rb = find_root(mut parent, b)
+    if ra == rb { return }
+    if ra < rb {
+        parent[rb] = ra
+    } else {
+        parent[ra] = rb
+    }
+}
+
+priv fn index_of(owners: Vec<str>, key: str) -> Option<u64> {
+    for i in 0..owners.len() {
+        if owners[i] == key { return .Some(i) }
+    }
+    .None
+}
+
+pub fn is_vault(kind: str) -> bool {
+    kind == "program" || kind == "amm" || kind == "lp" || kind == "burn"
+}
+
+pub fn is_linkable(h: HolderIn) -> bool {
+    h.owner.len() > 0 && !is_vault(h.kind) && h.kind != "exchange"
+}
+
+/// Build union-find clusters from holder owners and verified edges.
+/// Program / AMM accounts stay independent even if an edge names them.
+pub fn cluster_holders(holders: Vec<HolderIn>, edges: Vec<EdgeIn>) -> Vec<u64> {
+    let n = holders.len()
+    let parent: Vec<u64> = []
+    let owners: Vec<str> = []
+    for i in 0..n {
+        parent.push(i)
+        owners.push(holders[i].owner.clone())
+    }
+
+    // Shared-funder groups among linkable wallets.
+    for i in 0..n {
+        if !is_linkable(holders[i]) { continue }
+        if holders[i].funder.len() == 0 { continue }
+        for j in (i + 1)..n {
+            if !is_linkable(holders[j]) { continue }
+            if holders[j].funder == holders[i].funder {
+                unite(mut parent, i, j)
+            }
+        }
+    }
+
+    for e in edges {
+        let ia = index_of(owners, e.a)
+        let ib = index_of(owners, e.b)
+        if ia is .Some(a) && ib is .Some(b) {
+            if is_linkable(holders[a]) && is_linkable(holders[b]) {
+                unite(mut parent, a, b)
+            }
+        }
+    }
+
+    let roots: Vec<u64> = []
+    for i in 0..n {
+        roots.push(find_root(mut parent, i))
+    }
+
+    // Compact cluster ids in first-seen order so results stay deterministic.
+    let remap = Map.new<u64, u64>()
+    let next: u64 = 0
+    let ids: Vec<u64> = []
+    for r in roots {
+        let existing = remap.lookup(r)
+        if existing is .Some(id) {
+            ids.push(id)
+        } else {
+            remap.insert(r, next)
+            ids.push(next)
+            next += 1
+        }
+    }
+    ids
+}
+
+pub fn cluster_sizes(ids: Vec<u64>) -> Vec<u64> {
+    let n = ids.len()
+    let sizes: Vec<u64> = []
+    for _ in 0..n { sizes.push(0) }
+    // sizes indexed by cluster id; cluster ids are 0..k-1 and k <= n
+    // rebuild with max id
+    let max_id: u64 = 0
+    for id in ids {
+        if id > max_id { max_id = id }
+    }
+    let out: Vec<u64> = []
+    if n == 0 { return out }
+    for _ in 0..(max_id + 1) { out.push(0) }
+    for id in ids {
+        out[id] = out[id] + 1
+    }
+    out
+}

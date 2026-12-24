@@ -1,0 +1,324 @@
+namespace bloodclot
+
+priv fn holder(owner: str, amount: str, funder: str, kind: str) -> HolderIn {
+    HolderIn {
+        rank: 1,
+        token_account: owner.clone(),
+        owner: owner.clone(),
+        amount: amount.clone(),
+        kind: kind.clone(),
+        funder: funder.clone(),
+        owner_receipt: "https://solscan.io/account/${owner}",
+        token_receipt: "https://solscan.io/account/${owner}",
+        funder_receipt: if funder.len() > 0 { "https://solscan.io/account/${funder}" } else { "" }
+    }
+}
+
+priv fn base_scan(move holders: Vec<HolderIn>) -> ScanIn {
+    ScanIn {
+        mint: "Mint1111111111111111111111111111111111111",
+        now_unix: 1_800_000_000,
+        name: "Test",
+        symbol: "TST",
+        supply: "1000000",
+        decimals: 0,
+        mint_receipt: "https://solscan.io/token/Mint1111111111111111111111111111111111111",
+        holders: move holders,
+        liquidity_usd: 80000.0,
+        volume_24h_usd: 12000.0,
+        price_usd: 0.01,
+        pair_receipt: "https://dexscreener.com/solana/pair",
+        market_receipt: "https://api.dexscreener.com/latest/dex/tokens/Mint",
+        website: "https://example.com",
+        website_status: "live",
+        website_receipt: "https://example.com",
+        domain: "example.com",
+        domain_created_unix: 1_600_000_000,
+        rdap_receipt: "https://rdap.org/domain/example.com",
+        twitter: "https://x.com/example",
+        holders_requested: 2,
+        holders_traced: 2,
+        holder_source: "rpc",
+        holder_source_receipt: "https://solscan.io/token/Mint1111111111111111111111111111111111111"
+    }
+}
+
+test "digit bps matches known fraction" {
+    assert bps_of("250000", "1000000") == 2500
+    assert bps_of("1", "3") == 3333
+    assert bps_of("0", "100") == 0
+    assert bps_of("abc", "100") == 0
+}
+
+test "cluster percentages reconcile with holder bps" {
+    let holders: Vec<HolderIn> = []
+    holders.push(holder("A", "200000", "F1", "wallet"))
+    holders.push(holder("B", "150000", "F1", "wallet"))
+    holders.push(holder("C", "50000", "", "wallet"))
+    let out = analyze(base_scan(holders))
+    assert out.ok
+    let sum: u64 = 0
+    for c in out.clusters {
+        sum += c.bps
+    }
+    assert sum == out.holders_sum_bps
+    assert out.holders_sum_bps == 4000
+    assert out.top10_bps == 4000
+    assert out.thesis.contains("Top 10 hold")
+}
+
+test "shared funder links wallets into one cluster" {
+    let holders: Vec<HolderIn> = []
+    holders.push(holder("A", "200000", "FUNDER", "wallet"))
+    holders.push(holder("B", "100000", "FUNDER", "wallet"))
+    holders.push(holder("C", "50000", "OTHER", "wallet"))
+    let ids = cluster_holders(holders, [])
+    assert ids[0] == ids[1]
+    assert ids[0] != ids[2]
+    let out = analyze(base_scan(holders))
+    assert out.linked_cluster_count == 1
+    assert out.largest_cluster_bps == 3000
+}
+
+test "amm accounts stay independent of shared funders" {
+    let holders: Vec<HolderIn> = []
+    holders.push(holder("POOL", "400000", "FUNDER", "amm"))
+    holders.push(holder("A", "100000", "FUNDER", "wallet"))
+    let ids = cluster_holders(holders, [])
+    assert ids[0] != ids[1]
+}
+
+test "explicit transfer edge links wallets" {
+    let holders: Vec<HolderIn> = []
+    holders.push(holder("A", "100000", "", "wallet"))
+    holders.push(holder("B", "100000", "", "wallet"))
+    let edges: Vec<EdgeIn> = []
+    edges.push(EdgeIn { a: "A", b: "B", kind: "transfer", receipt: "https://solscan.io/tx/abc" })
+    let ids = cluster_holders(holders, edges)
+    assert ids[0] == ids[1]
+}
+
+test "mint authority lowers coin score and can stamp sketchy" {
+    let holders: Vec<HolderIn> = []
+    holders.push(holder("A", "100000", "", "wallet"))
+    let scan = base_scan(move holders)
+    let clean = analyze(scan)
+    scan.mint_authority = "Auth111"
+    let dirty = analyze(scan)
+    assert dirty.coin_score < clean.coin_score
+    assert dirty.mint_authority_live
+    assert dirty.verdict == "SKETCHY" || dirty.verdict == "CAUTION" || dirty.verdict == "LARP"
+}
+
+test "malformed payloads do not panic" {
+    let out = analyze_json("{")
+    assert out.contains("malformed")
+    let out2 = analyze_json("[]")
+    assert out2.contains("malformed") || out2.contains("\"ok\":false")
+    let out3 = analyze_json("{\"mint\":\"\"}")
+    assert out3.contains("\"ok\":false") || out3.contains("missing mint")
+}
+
+test "graph clustering is consistent across reruns" {
+    let holders: Vec<HolderIn> = []
+    holders.push(holder("A", "10", "F", "wallet"))
+    holders.push(holder("B", "10", "F", "wallet"))
+    holders.push(holder("C", "10", "", "wallet"))
+    let a = cluster_holders(holders, [])
+    let b = cluster_holders(holders, [])
+    assert a.len() == b.len()
+    for i in 0..a.len() {
+        assert a[i] == b[i]
+    }
+}
+
+test "lp and burn vaults drop out of concentration by default" {
+    let holders: Vec<HolderIn> = []
+    holders.push(holder("POOL", "400000", "", "lp"))
+    holders.push(holder("BURN", "200000", "", "burn"))
+    holders.push(holder("A", "100000", "", "wallet"))
+    holders.push(holder("B", "50000", "", "wallet"))
+    let scan = base_scan(holders)
+    scan.exclude_vaults = true
+    let excluded = analyze(scan)
+    assert excluded.ok
+    assert excluded.top1_bps == 1000
+    assert excluded.top10_bps == 1500
+    assert excluded.vault_count == 2
+    assert excluded.vault_bps == 6000
+    scan.exclude_vaults = false
+    let included = analyze(scan)
+    assert included.top1_bps == 4000
+    assert included.top10_bps == 7500
+}
+
+test "linked clot stamps clotted" {
+    let holders: Vec<HolderIn> = []
+    holders.push(holder("A", "150000", "FUNDER", "wallet"))
+    holders.push(holder("B", "100000", "FUNDER", "wallet"))
+    holders.push(holder("C", "20000", "", "wallet"))
+    let out = analyze(base_scan(holders))
+    assert out.largest_cluster_bps == 2500
+    assert out.verdict == "CLOTTED"
+    assert out.thesis.contains("linked wallets")
+}
+
+test "snapshot diff marks shrink grow and new holders" {
+    let before: Vec<SnapHolder> = []
+    before.push(SnapHolder { owner: "A", amount: "200000", kind: "wallet", rank: 1 })
+    before.push(SnapHolder { owner: "B", amount: "100000", kind: "wallet", rank: 2 })
+    before.push(SnapHolder { owner: "POOL", amount: "400000", kind: "lp", rank: 3 })
+    let after: Vec<SnapHolder> = []
+    after.push(SnapHolder { owner: "A", amount: "120000", kind: "wallet", rank: 1 })
+    after.push(SnapHolder { owner: "B", amount: "140000", kind: "wallet", rank: 2 })
+    after.push(SnapHolder { owner: "C", amount: "30000", kind: "wallet", rank: 3 })
+    after.push(SnapHolder { owner: "POOL", amount: "400000", kind: "lp", rank: 4 })
+    let out = diff_holders(DiffIn { supply: "1000000", before, after })
+    assert out.ok
+    assert out.shrunk == 1
+    assert out.grew == 1
+    assert out.entered == 1
+    assert out.exited == 0
+    assert out.net_insider_bps == -100
+    assert out.summary.contains("down")
+}
+
+test "shared fee payer and same-slot edges link wallets" {
+    let holders: Vec<HolderIn> = []
+    holders.push(holder("A", "120000", "", "wallet"))
+    holders.push(holder("B", "90000", "", "wallet"))
+    holders.push(holder("C", "40000", "", "wallet"))
+    let edges: Vec<EdgeIn> = []
+    edges.push(EdgeIn { a: "A", b: "B", kind: "shared_fee_payer", receipt: "https://solscan.io/tx/fee" })
+    edges.push(EdgeIn { a: "B", b: "C", kind: "same_slot", receipt: "https://solscan.io/tx/slot" })
+    let ids = cluster_holders(holders, edges)
+    assert ids[0] == ids[1]
+    assert ids[1] == ids[2]
+    let scan = base_scan(holders)
+    scan.edges = edges
+    scan.holders_requested = 3
+    scan.holders_traced = 3
+    let out = analyze(scan)
+    assert out.linked_cluster_count == 1
+    assert out.linked_wallet_count == 3
+    assert out.trace_complete
+    assert out.thesis.contains("linked wallets")
+}
+
+test "incomplete trace does not award a clean cluster" {
+    let holders: Vec<HolderIn> = []
+    holders.push(holder("A", "100000", "", "wallet"))
+    holders.push(holder("B", "80000", "", "wallet"))
+    let scan = base_scan(holders)
+    scan.holders_requested = 8
+    scan.holders_traced = 2
+    let out = analyze(scan)
+    assert out.ok
+    assert !out.trace_complete
+    assert out.trace_status == "incomplete"
+    assert out.linked_cluster_count == 0
+    assert out.thesis.contains("TRACE INCOMPLETE (2/8 traced)")
+    assert out.trace_note.contains("TRACE INCOMPLETE")
+    let clean_flag = false
+    for flag in out.green_flags {
+        if flag.code == "no_bundle" { clean_flag = true }
+    }
+    assert !clean_flag
+    let incomplete_flag = false
+    for flag in out.red_flags {
+        if flag.code == "trace_incomplete" { incomplete_flag = true }
+    }
+    assert incomplete_flag
+    assert out.verdict != "CLEAN"
+}
+
+test "complete trace with no links can mark the cluster clean" {
+    let holders: Vec<HolderIn> = []
+    holders.push(holder("A", "100000", "", "wallet"))
+    holders.push(holder("B", "80000", "", "wallet"))
+    let scan = base_scan(holders)
+    scan.holders_requested = 2
+    scan.holders_traced = 2
+    let out = analyze(scan)
+    assert out.trace_complete
+    assert out.linked_cluster_count == 0
+    let clean_flag = false
+    for flag in out.green_flags {
+        if flag.code == "no_bundle" { clean_flag = true }
+    }
+    assert clean_flag
+    assert out.thesis.contains("no verified link")
+}
+
+test "narrative evaluator classifies a tech larp and a meme" {
+    let holders: Vec<HolderIn> = []
+    holders.push(holder("A", "100000", "", "wallet"))
+    let tech = base_scan(holders.clone())
+    tech.site_pitch = " acme ai protocol utility staking "
+    tech.pitch_quote = "Acme is an AI protocol for onchain agents."
+    tech.pitch_source = "website"
+    tech.website_status = "live"
+    tech.domain_created_unix = tech.now_unix - 3 * 86400
+    tech.github_url = ""
+    tech.site_chars = 400
+    tech.site_generic = false
+    tech.pair_created_unix = tech.now_unix - 2 * 86400
+    tech.fdv_usd = 2000000.0
+    tech.liquidity_usd = 8000.0
+    tech.buys_24h = 10
+    tech.sells_24h = 40
+    let tech_out = evaluate_narrative(tech)
+    assert tech_out.archetype == "TECH / UTILITY CLAIM"
+    assert tech_out.brief.contains("AI protocol")
+    assert tech_out.weak.len() > 0
+    assert tech_out.score < 70
+
+    let meme = base_scan(holders)
+    meme.site_pitch = " bonk meme dog culture coin "
+    meme.pitch_quote = "A dog meme for the culture."
+    meme.pitch_source = "website"
+    meme.website_status = "live"
+    meme.site_chars = 500
+    meme.site_generic = false
+    meme.twitter = "https://x.com/bonk"
+    meme.pair_created_unix = meme.now_unix - 40 * 86400
+    meme.fdv_usd = 1000000.0
+    meme.liquidity_usd = 120000.0
+    meme.buys_24h = 800
+    meme.sells_24h = 760
+    meme.volume_24h_usd = 90000.0
+    meme.dex_info_present = true
+    let meme_out = evaluate_narrative(meme)
+    assert meme_out.archetype == "PURE MEME / CULTURE"
+    assert meme_out.brief.contains("dog meme")
+    assert meme_out.strong.len() > 0
+    let analyzed = analyze(meme.clone())
+    assert analyzed.narrative_archetype == "PURE MEME / CULTURE"
+    assert analyzed.narrative_brief.len() > 0
+    assert analyzed.narrative_strong.len() > 0
+    assert analyzed.narrative_weak.len() > 0
+}
+
+test "cluster bps never exceed holder sum" (seed: u64, mut random: std.Tape) {
+    let holders: Vec<HolderIn> = []
+    let n = 1 + random.pick(6)
+    let supply_left: u64 = 100000
+    for i in 0..n {
+        let amt = 1000 + random.pick(8000)
+        let owner = "W${i}"
+        let funder = if random.pick(2) == 0 { "F0" } else { "F${i}" }
+        holders.push(holder(owner, "${amt}", funder, "wallet"))
+        if supply_left > amt { supply_left -= amt }
+    }
+    let scan = base_scan(holders)
+    scan.supply = "100000"
+    let out = analyze(scan)
+    assert out.ok
+    let sum: u64 = 0
+    for c in out.clusters { sum += c.bps }
+    assert sum == out.holders_sum_bps
+    assert out.top10_bps <= out.holders_sum_bps || out.holders_sum_bps <= 10000
+    assert out.coin_score <= 100
+    assert out.narrative_score <= 100
+    assert out.total_score <= 100
+}

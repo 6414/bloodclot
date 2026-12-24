@@ -1,0 +1,22 @@
+{
+  "name": "bloodclot",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Bloodclot — receipt-backed Solana memecoin intelligence, scored by a Blood engine.",
+  "type": "module",
+  "scripts": {
+    "build:engine": "node scripts/build-engine.mjs",
+    "build": "node scripts/build-engine.mjs && node scripts/migrate.mjs",
+    "start": "node server.mjs",
+    "dev": "node server.mjs",
+    "test": "node --test test/*.test.mjs && cd engine && blood test && blood check"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "pg": "^8.23.1"
+  }
+}
