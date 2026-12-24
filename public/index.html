@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>BLOODCLOT — Solana memecoin intelligence</title>
+    <meta name="description" content="Bloodclot is a receipt-backed Solana memecoin intelligence terminal. Cluster wallets, stamp a verdict, and open every claim." />
+    <meta property="og:title" content="BLOODCLOT" />
+    <meta property="og:description" content="Bloodclot maps linked Solana wallets and stamps every claim with a receipt." />
+    <meta name="application-name" content="Bloodclot" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Anton&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <svg class="filters" aria-hidden="true">
+      <filter id="ink" x="-12%" y="-25%" width="124%" height="150%" color-interpolation-filters="sRGB">
+        <feTurbulence type="fractalNoise" baseFrequency="0.055 0.085" numOctaves="2" seed="7" result="n" />
+        <feDisplacementMap in="SourceGraphic" in2="n" scale="3.4" />
+      </filter>
+    </svg>
+    <div class="grain" aria-hidden="true"></div>
+    <div class="paper" aria-hidden="true"></div>
+
+    <header class="top">
+      <a class="brand" href="/">
+        <span class="brand-mark">BC</span>
+        <span>
+          <strong>BLOODCLOT</strong>
+          <em>wallet clusters · receipt stamps · Blood engine</em>
+        </span>
+      </a>
+      <form id="scan-form" class="scan-form" autocomplete="off">
+        <label class="sr" for="mint">Mint address</label>
+        <input id="mint" name="mint" spellcheck="false" placeholder="Paste a Solana mint address" />
+        <button type="submit">SCAN</button>
+      </form>
+      <a class="nav-link" href="/compare">COMPARE</a>
+    </header>
+
+    <nav class="examples" id="examples" aria-label="Quick scan"></nav>
+    <div class="watch" id="watch" hidden></div>
+    <div class="telemetry hidden" id="telemetry" aria-live="polite"></div>
+
+    <main id="app">
+      <section class="hero" id="hero">
+        <p class="kicker">CASE FILE / MAINNET</p>
+        <h1>READ THE CLOT<br />BEFORE YOU APE.</h1>
+        <div class="hero-grid">
+          <p class="lede">
+            Bloodclot maps linked wallets, drops LP and burn vaults out of the concentration read, and stamps every
+            flag with a receipt. Scores come from a compiled Blood engine. Market, chain, domain, and repo checks use
+            free public endpoints only.
+          </p>
+          <ol class="method">
+            <li><span>01</span> Coin score reads ex-LP holders, clots, authorities, and liquidity.</li>
+            <li><span>02</span> Narrative strength reads the live pitch, then says why that story is strong or weak.</li>
+            <li><span>03</span> The verdict is CLEAN, CAUTION, CLOTTED, SKETCHY, or LARP. Every flag keeps a receipt.</li>
+          </ol>
+        </div>
+      </section>
+
+      <section class="status hidden" id="status" aria-live="polite"></section>
+      <section class="case hidden" id="case"></section>
+      <section class="compare hidden" id="compare"></section>
+    </main>
+
+    <aside class="drawer" id="drawer" aria-live="polite" hidden></aside>
+    <div class="tip hidden" id="tip"></div>
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>

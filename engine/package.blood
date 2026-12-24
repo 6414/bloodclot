@@ -1,0 +1,6 @@
+Package {
+    name: "bloodclot_engine"
+    version: "0.1.0"
+    entry: "bloodclot.main"
+    toolchain: "0.0.21"
+}

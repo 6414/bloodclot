@@ -1,0 +1,241 @@
+namespace bloodclot
+
+@derive(std.Json, Eq)
+pub struct NarrativeEval {
+    archetype: str = ""
+    brief: str = ""
+    strong: Vec<str> = []
+    weak: Vec<str> = []
+    score: u64 = 0
+}
+
+priv fn pitch_of(input: ScanIn) -> str {
+    if input.site_pitch.len() > 0 { return input.site_pitch.clone() }
+    " "
+}
+
+priv fn claims_tech(pitch: str) -> bool {
+    pitch.contains(" artificial intelligence ")
+        || pitch.contains(" ai agent ")
+        || pitch.contains(" ai ")
+        || pitch.contains(" defi ")
+        || pitch.contains(" protocol ")
+        || pitch.contains(" utility ")
+        || pitch.contains(" staking ")
+        || pitch.contains(" yield ")
+        || pitch.contains(" sdk ")
+        || pitch.contains(" launchpad ")
+        || pitch.contains(" infrastructure ")
+        || pitch.contains(" smart contract ")
+        || pitch.contains(" governance ")
+        || pitch.contains(" onchain app ")
+        || pitch.contains(" trading bot ")
+        || pitch.contains(" llm ")
+}
+
+priv fn claims_cto(pitch: str) -> bool {
+    pitch.contains(" community takeover ")
+        || pitch.contains(" cto ")
+        || pitch.contains(" community owned ")
+        || pitch.contains(" community owned token ")
+}
+
+priv fn claims_meme(pitch: str) -> bool {
+    pitch.contains(" meme ")
+        || pitch.contains(" memecoin ")
+        || pitch.contains(" culture ")
+        || pitch.contains(" dog ")
+        || pitch.contains(" cat ")
+        || pitch.contains(" frog ")
+        || pitch.contains(" pepe ")
+        || pitch.contains(" inu ")
+        || pitch.contains(" just a coin ")
+}
+
+priv fn claims_derivative(pitch: str) -> bool {
+    pitch.contains(" the next ")
+        || pitch.contains(" inspired by ")
+        || pitch.contains(" baby ")
+        || pitch.contains(" 2 0 ")
+}
+
+priv fn domain_age_days(input: ScanIn) -> u64 {
+    if input.domain_created_unix > 0 && input.now_unix > input.domain_created_unix {
+        return (input.now_unix - input.domain_created_unix) / 86400
+    }
+    0
+}
+
+priv fn pair_age_days(input: ScanIn) -> u64 {
+    if input.pair_created_unix > 0 && input.now_unix > input.pair_created_unix {
+        return (input.now_unix - input.pair_created_unix) / 86400
+    }
+    0
+}
+
+priv fn github_recent(input: ScanIn) -> bool {
+    if input.github_recent_commits > 0 { return true }
+    input.github_pushed_unix > 0 && input.now_unix > input.github_pushed_unix && (input.now_unix - input.github_pushed_unix) <= 90 * 86400
+}
+
+priv fn base_narrative_score(input: ScanIn) -> i64 {
+    let narrative: i64 = 0
+    if input.website.len() > 0 { narrative += 15 }
+    if input.website_status == "live" { narrative += 25 }
+    else if input.website_status == "blocked" { narrative += 12 }
+    let age = domain_age_days(input)
+    if age >= 365 { narrative += 25 }
+    else if age >= 90 { narrative += 15 }
+    else if age >= 30 { narrative += 8 }
+    if input.github_url.len() > 0 { narrative += 10 }
+    if github_recent(input) { narrative += 10 }
+    if input.github_stars >= 10 { narrative += 5 }
+    if input.twitter.len() > 0 { narrative += 5 }
+    if input.telegram.len() > 0 { narrative += 5 }
+    if input.name.len() > 0 && input.symbol.len() > 0 { narrative += 5 }
+    narrative
+}
+
+priv fn push_point(mut points: Vec<str>, text: str) {
+    if points.len() >= 5 { return }
+    points.push(text.clone())
+}
+
+pub fn evaluate_narrative(input: ScanIn) -> NarrativeEval {
+    let pitch = pitch_of(input)
+    let tech = claims_tech(pitch)
+    let cto = claims_cto(pitch)
+    let meme = claims_meme(pitch)
+    let derivative_claim = claims_derivative(pitch)
+    let copycat = input.copycat_duplicate && !input.copycat_primary
+    let no_presence = input.website.len() == 0 && input.twitter.len() == 0 && input.telegram.len() == 0 && !input.dex_info_present
+
+    let archetype = if copycat || (derivative_claim && input.copycat_duplicate) {
+        "DERIVATIVE / META"
+    } else if tech {
+        "TECH / UTILITY CLAIM"
+    } else if cto {
+        "COMMUNITY / CTO"
+    } else if no_presence && input.pitch_source == "none" {
+        "UNVERIFIED / ANON"
+    } else if meme || input.website.len() > 0 || input.twitter.len() > 0 || input.name.len() > 0 {
+        "PURE MEME / CULTURE"
+    } else {
+        "UNVERIFIED / ANON"
+    }
+
+    let label = if input.symbol.len() > 0 { input.symbol.clone() } else { "This token" }
+    let brief = if input.pitch_source == "website" && input.pitch_quote.len() > 0 {
+        "${label} is pitching a ${archetype} story. The live site says: \"${input.pitch_quote}\". The read below checks that pitch against the domain, repo, market, and ticker evidence."
+    } else if input.pitch_quote.len() > 0 {
+        "${label} has no usable website thesis, but public metadata still pitches: \"${input.pitch_quote}\". Treat that line as a claim, not proof."
+    } else if input.website.len() == 0 {
+        "${label} has no stated thesis and no project website on the public pair record. The narrative is whatever the ticker and socials imply, and that is thin evidence."
+    } else {
+        "${label} lists a website, but the scan could not extract a readable pitch from it. Without a quoted thesis, the narrative stays unverified."
+    }
+
+    let strong: Vec<str> = []
+    let weak: Vec<str> = []
+    let age = domain_age_days(input)
+    let pair_days = pair_age_days(input)
+    let site_alive = input.website_status == "live" && !input.site_generic && input.site_chars >= 80
+    let proof = site_alive && github_recent(input) && age >= 90
+
+    if tech && proof {
+        push_point(mut strong, "The tech pitch lines up with a live site, a GitHub repo pushed in the last 90 days, and a domain older than 90 days.")
+    } else if !tech && meme && input.website_status == "live" && !input.site_generic {
+        push_point(mut strong, "The public pitch stays in meme or culture language and does not dress the token up as unproven infrastructure.")
+    } else if !tech && site_alive && (input.twitter.len() > 0 || input.telegram.len() > 0) {
+        push_point(mut strong, "The live site has readable project copy, and public metadata includes a social link.")
+    }
+
+    if pair_days >= 7 {
+        push_point(mut strong, "The main pair is ${pair_days} days old, past the first rug window.")
+    }
+    if input.fdv_usd > 0.0 && input.liquidity_usd >= 25000.0 {
+        let ratio = input.liquidity_usd / input.fdv_usd
+        if ratio >= 0.08 {
+            push_point(mut strong, "Visible liquidity is at least 8% of FDV and above the healthy liquidity band.")
+        }
+    }
+    if input.buys_24h > 0 && input.sells_24h > 0 {
+        let buys = input.buys_24h
+        let sells = input.sells_24h
+        let balanced = if buys >= sells { buys <= sells * 2 } else { sells <= buys * 2 }
+        if balanced && input.volume_24h_usd >= 10000.0 {
+            push_point(mut strong, "The last 24 hours show ${buys} buys and ${sells} sells, with volume still printing.")
+        }
+    }
+    if input.copycat_duplicate && input.copycat_primary {
+        push_point(mut strong, "Other Solana mints share this ticker, and this mint is the oldest or highest-liquidity pair.")
+    } else if !input.copycat_duplicate && input.symbol.len() > 0 && (input.website.len() > 0 || input.twitter.len() > 0) {
+        push_point(mut strong, "No stronger same-ticker copycat showed up in the public DexScreener search, and the token has a site or social link.")
+    }
+    if input.twitter.len() > 0 && input.website_status == "live" && input.telegram.len() > 0 {
+        push_point(mut strong, "Website, X, and Telegram are all present on the public record.")
+    }
+
+    let young = age > 0 && age < 14
+    if tech && (young || input.website_status == "dead" || input.website_status == "parked" || input.site_generic || input.github_url.len() == 0 || !github_recent(input)) {
+        if young {
+            push_point(mut weak, "The pitch claims tech or utility, but the domain is only ${age} days old.")
+        } else if input.website_status == "dead" || input.website_status == "parked" || input.site_generic {
+            push_point(mut weak, "The pitch claims tech or utility, but the site is dead, parked, or a generic template.")
+        } else if input.github_url.len() == 0 {
+            push_point(mut weak, "The pitch claims tech or utility, and no public GitHub repo is linked.")
+        } else {
+            push_point(mut weak, "The pitch claims tech or utility, but the linked GitHub repo has no recent verified commits.")
+        }
+    }
+    if input.website.len() == 0 && input.twitter.len() == 0 && input.telegram.len() == 0 {
+        push_point(mut weak, "No website, X, or Telegram link was present in public metadata, so there is no stated story to check.")
+    } else if input.website.len() == 0 {
+        push_point(mut weak, "Public metadata lists no project website, so the thesis cannot be checked against a live page.")
+    }
+    if !input.dex_info_present {
+        push_point(mut weak, "DexScreener returned no pair info, websites, or socials for this mint.")
+    }
+    if copycat {
+        push_point(mut weak, "A same-ticker Solana mint has more liquidity or an older pair. This token is not the canonical listing.")
+    }
+    if input.liquidity_usd > 0.0 && input.liquidity_usd < 25000.0 {
+        push_point(mut weak, "Visible pool liquidity is under $25,000, so the market under this story is fragile.")
+    } else if input.fdv_usd > 0.0 && input.liquidity_usd > 0.0 && (input.liquidity_usd / input.fdv_usd) < 0.02 {
+        push_point(mut weak, "Pool liquidity is under 2% of FDV, so the quoted valuation is not well backed by the pool.")
+    }
+    if input.sells_24h > 0 && input.buys_24h > 0 && input.sells_24h > input.buys_24h * 2 {
+        push_point(mut weak, "Sell transactions outnumber buys by more than 2 to 1 over the last 24 hours.")
+    } else if input.volume_24h_usd > 0.0 && input.volume_24h_usd < 2000.0 && pair_days >= 2 {
+        push_point(mut weak, "24-hour volume is under $2,000 on a pair older than two days, so attention looks spent.")
+    }
+    if input.website_status == "live" && input.site_generic {
+        push_point(mut weak, "The website responded, but the extracted page is generic, parked, or too thin to support a thesis.")
+    }
+
+    if strong.len() == 0 {
+        push_point(mut strong, "No claim-to-proof, survivability, or brand-clarity signal cleared the evidence bar.")
+    }
+    if weak.len() == 0 {
+        push_point(mut weak, "No LARP mismatch, thin-story, or market-fragility signal cleared the evidence bar.")
+    }
+
+    let score_raw = base_narrative_score(input)
+    if tech && proof { score_raw += 8 }
+    if tech && (young || input.site_generic || input.website_status == "dead" || input.website_status == "parked" || input.github_url.len() == 0) {
+        score_raw -= 18
+    }
+    if copycat { score_raw -= 12 }
+    if no_presence { score_raw -= 10 }
+    if pair_days >= 7 && input.liquidity_usd >= 25000.0 { score_raw += 4 }
+    if score_raw > 100 { score_raw = 100 }
+    if score_raw < 0 { score_raw = 0 }
+
+    NarrativeEval {
+        archetype,
+        brief,
+        strong,
+        weak,
+        score: score_raw.to_u64()
+    }
+}

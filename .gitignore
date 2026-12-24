@@ -1,0 +1,30 @@
+# Dependencies
+node_modules/
+
+# Build and compiler output
+.next/
+dist/
+coverage/
+engine/.blood/
+engine/bin/*.wasm.map
+*.tsbuildinfo
+
+# Local databases and caches
+.pglite/
+.pglite-test/
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+/tmp/
+
+# Secrets and local env
+.env
+.env.*
+!.env.example
+
+# Logs and OS junk
+*.log
+.DS_Store
+Thumbs.db
+Desktop.ini

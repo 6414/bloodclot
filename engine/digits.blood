@@ -1,0 +1,148 @@
+namespace bloodclot
+
+/// True when `s` is a non-empty ASCII digit string.
+pub fn is_digits(s: str) -> bool {
+    if s.len() == 0 { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < '0' || b > '9' { return false }
+    }
+    true
+}
+
+priv fn strip_zeros(s: str) -> str {
+    let i: u64 = 0
+    while i + 1 < s.len() && s.byte(i) == '0' {
+        i += 1
+    }
+    s[i..].clone()
+}
+
+priv fn cmp_digits(a: str, b: str) -> i64 {
+    let aa = strip_zeros(a)
+    let bb = strip_zeros(b)
+    if aa.len() < bb.len() { return 0 - 1 }
+    if aa.len() > bb.len() { return 1 }
+    for i in 0..aa.len() {
+        let ca = aa.byte(i)
+        let cb = bb.byte(i)
+        if ca < cb { return 0 - 1 }
+        if ca > cb { return 1 }
+    }
+    0
+}
+
+priv fn mul_small(s: str, m: u64) -> str {
+    if m == 0 || s.len() == 0 { return "0" }
+    let digits = strip_zeros(s)
+    let out_rev = std.bytes.Bytes.new()
+    let carry: u64 = 0
+    let i = digits.len()
+    while i > 0 {
+        i -= 1
+        let d = (digits.byte(i) - '0').to_u64()
+        let prod = d * m + carry
+        let digit: u8 = '0' + (prod % 10).to_u8()
+        out_rev.push_byte(digit)
+        carry = prod / 10
+    }
+    while carry > 0 {
+        let digit: u8 = '0' + (carry % 10).to_u8()
+        out_rev.push_byte(digit)
+        carry = carry / 10
+    }
+    let raw = out_rev.view_of()
+    let out = std.bytes.Bytes.new()
+    let j = raw.len()
+    while j > 0 {
+        j -= 1
+        out.push_byte(raw[j])
+    }
+    out.to_str() ?? "0"
+}
+
+priv fn sub_digits(a: str, b: str) -> str {
+    let aa = strip_zeros(a)
+    let bb = strip_zeros(b)
+    let out_rev = std.bytes.Bytes.new()
+    let borrow: i64 = 0
+    let i = aa.len()
+    let bj = bb.len()
+    while i > 0 {
+        i -= 1
+        let da = (aa.byte(i) - '0').to_i64()
+        let db = if bj > 0 {
+            bj -= 1
+            (bb.byte(bj) - '0').to_i64()
+        } else {
+            0
+        }
+        let diff = da - db - borrow
+        if diff < 0 {
+            let digit: u8 = '0' + (diff + 10).to_u8()
+            out_rev.push_byte(digit)
+            borrow = 1
+        } else {
+            let digit: u8 = '0' + diff.to_u8()
+            out_rev.push_byte(digit)
+            borrow = 0
+        }
+    }
+    let raw = out_rev.view_of()
+    let out = std.bytes.Bytes.new()
+    let j = raw.len()
+    while j > 0 {
+        j -= 1
+        out.push_byte(raw[j])
+    }
+    strip_zeros(out.to_str() ?? "0")
+}
+
+priv fn div_digits(num: str, den: str) -> str {
+    let n = strip_zeros(num)
+    let d = strip_zeros(den)
+    if d == "0" { return "0" }
+    if cmp_digits(n, d) < 0 { return "0" }
+    let quot = std.bytes.Bytes.new()
+    let rem = "0"
+    let started = false
+    for i in 0..n.len() {
+        if rem == "0" {
+            rem = ""
+        }
+        rem.push(n[i..i + 1])
+        rem = strip_zeros(rem)
+        let qdigit: u64 = 0
+        while cmp_digits(rem, d) >= 0 {
+            rem = sub_digits(rem, d)
+            qdigit += 1
+        }
+        if started || qdigit > 0 || i + 1 == n.len() {
+            let ch: u8 = '0' + qdigit.to_u8()
+            quot.push_byte(ch)
+            started = true
+        }
+    }
+    strip_zeros(quot.to_str() ?? "0")
+}
+
+/// Basis points of `amount` relative to `supply`, saturating at 10000.
+/// Malformed digit strings yield 0 rather than trapping.
+pub fn bps_of(amount: str, supply: str) -> u64 {
+    if !is_digits(amount) || !is_digits(supply) { return 0 }
+    if strip_zeros(supply) == "0" { return 0 }
+    let scaled = mul_small(amount, 10000)
+    let q = div_digits(scaled, supply)
+    let n = std.num.parse_u64(q) ?? 0
+    if n > 10000 { 10000 } else { n }
+}
+
+pub fn pct_label(bps: u64) -> str {
+    let whole = bps / 100
+    let frac = bps % 100
+    if frac < 10 {
+        "${whole}.0${frac}%"
+    } else {
+        "${whole}.${frac}%"
+    }
+}

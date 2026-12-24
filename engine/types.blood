@@ -1,0 +1,236 @@
+namespace bloodclot
+
+@derive(std.Json, Eq)
+pub struct HolderIn {
+    rank: u64 = 0
+    token_account: str = ""
+    owner: str = ""
+    amount: str = "0"
+    kind: str = "wallet"
+    label: str = ""
+    traced: bool = false
+    rate_limited: bool = false
+    funder: str = ""
+    funder_receipt: str = ""
+    owner_receipt: str = ""
+    token_receipt: str = ""
+    fee_payer: str = ""
+    acquisition_receipt: str = ""
+}
+
+@derive(std.Json, Eq)
+pub struct EdgeIn {
+    a: str = ""
+    b: str = ""
+    kind: str = ""
+    receipt: str = ""
+}
+
+@derive(std.Json, Eq)
+pub struct ScanIn {
+    mint: str = ""
+    now_unix: u64 = 0
+    name: str = ""
+    symbol: str = ""
+    supply: str = "0"
+    decimals: u64 = 0
+    mint_authority: str = ""
+    freeze_authority: str = ""
+    mint_receipt: str = ""
+    holders: Vec<HolderIn> = []
+    edges: Vec<EdgeIn> = []
+    liquidity_usd: f64 = 0.0
+    volume_24h_usd: f64 = 0.0
+    price_usd: f64 = 0.0
+    pair_receipt: str = ""
+    market_receipt: str = ""
+    website: str = ""
+    website_status: str = "missing"
+    website_http_status: u64 = 0
+    website_receipt: str = ""
+    domain: str = ""
+    domain_created_unix: u64 = 0
+    rdap_receipt: str = ""
+    github_url: str = ""
+    github_stars: u64 = 0
+    github_pushed_unix: u64 = 0
+    github_receipt: str = ""
+    twitter: str = ""
+    telegram: str = ""
+    holders_requested: u64 = 0
+    holders_traced: u64 = 0
+    holders_rate_limited: u64 = 0
+    holder_source: str = ""
+    holder_source_receipt: str = ""
+    rpc_note: str = ""
+    exclude_vaults: bool = true
+    pair_created_unix: u64 = 0
+    fdv_usd: f64 = 0.0
+    buys_24h: u64 = 0
+    sells_24h: u64 = 0
+    pitch_quote: str = ""
+    pitch_source: str = "none"
+    site_pitch: str = ""
+    site_title: str = ""
+    site_description: str = ""
+    site_chars: u64 = 0
+    site_generic: bool = false
+    github_description: str = ""
+    github_recent_commits: u64 = 0
+    dex_info_present: bool = false
+    copycat_duplicate: bool = false
+    copycat_primary: bool = false
+    copycat_count: u64 = 0
+    copycat_lead_liquidity: f64 = 0.0
+    copycat_self_liquidity: f64 = 0.0
+}
+
+@derive(std.Json, Eq)
+pub struct Flag {
+    code: str
+    title: str
+    detail: str
+    receipt: str
+    severity: str
+}
+
+@derive(std.Json, Eq)
+pub struct NodeOut {
+    id: str
+    owner: str
+    token_account: str
+    rank: u64
+    amount: str
+    bps: u64
+    pct: str
+    cluster_id: u64
+    linked: bool
+    kind: str
+    label: str
+    funder: str
+    traced: bool
+    rate_limited: bool
+    owner_receipt: str
+    token_receipt: str
+    funder_receipt: str
+}
+
+@derive(std.Json, Eq)
+pub struct EdgeOut {
+    a: str
+    b: str
+    kind: str
+    receipt: str
+}
+
+@derive(std.Json, Eq)
+pub struct ClusterOut {
+    id: u64
+    size: u64
+    bps: u64
+    pct: str
+    linked: bool
+    kind: str
+    members: Vec<str>
+    receipt: str
+}
+
+@derive(std.Json, Eq)
+pub struct ScanOut {
+    ok: bool
+    error: str = ""
+    mint: str = ""
+    name: str = ""
+    symbol: str = ""
+    verdict: str = ""
+    coin_score: u64 = 0
+    narrative_score: u64 = 0
+    total_score: u64 = 0
+    top10_bps: u64 = 0
+    top1_bps: u64 = 0
+    holders_sum_bps: u64 = 0
+    largest_cluster_bps: u64 = 0
+    largest_cluster_id: u64 = 0
+    linked_cluster_count: u64 = 0
+    mint_authority_live: bool = false
+    freeze_authority_live: bool = false
+    liquidity_health: str = "unknown"
+    liquidity_usd: f64 = 0.0
+    volume_24h_usd: f64 = 0.0
+    price_usd: f64 = 0.0
+    nodes: Vec<NodeOut> = []
+    edges: Vec<EdgeOut> = []
+    clusters: Vec<ClusterOut> = []
+    red_flags: Vec<Flag> = []
+    green_flags: Vec<Flag> = []
+    holders_requested: u64 = 0
+    holders_traced: u64 = 0
+    holders_rate_limited: u64 = 0
+    trace_complete: bool = false
+    trace_status: str = "open"
+    linked_wallet_count: u64 = 0
+    holder_source: str = ""
+    holder_source_receipt: str = ""
+    trace_note: str = ""
+    narrative_archetype: str = ""
+    narrative_brief: str = ""
+    narrative_strong: Vec<str> = []
+    narrative_weak: Vec<str> = []
+    mint_receipt: str = ""
+    pair_receipt: str = ""
+    market_receipt: str = ""
+    website: str = ""
+    website_status: str = ""
+    domain: str = ""
+    github_url: str = ""
+    twitter: str = ""
+    telegram: str = ""
+    thesis: str = ""
+    exclude_vaults: bool = true
+    vault_bps: u64 = 0
+    vault_count: u64 = 0
+    domain_age_days: u64 = 0
+    engine: str = "bloodclot-blood"
+}
+
+@derive(std.Json, Eq)
+pub struct SnapHolder {
+    owner: str = ""
+    amount: str = "0"
+    kind: str = "wallet"
+    rank: u64 = 0
+}
+
+@derive(std.Json, Eq)
+pub struct DiffIn {
+    op: str = "diff"
+    supply: str = "0"
+    before: Vec<SnapHolder> = []
+    after: Vec<SnapHolder> = []
+}
+
+@derive(std.Json, Eq)
+pub struct DeltaOut {
+    owner: str = ""
+    kind: str = ""
+    before_bps: u64 = 0
+    after_bps: u64 = 0
+    delta_bps: u64 = 0
+    direction: str = "flat"
+    before_pct: str = ""
+    after_pct: str = ""
+    delta_pct: str = ""
+}
+
+@derive(std.Json, Eq)
+pub struct DiffOut {
+    ok: bool = false
+    error: str = ""
+    deltas: Vec<DeltaOut> = []
+    shrunk: u64 = 0
+    grew: u64 = 0
+    entered: u64 = 0
+    exited: u64 = 0
+    net_insider_bps: i64 = 0
+    summary: str = ""
+}

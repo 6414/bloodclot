@@ -1,0 +1,27 @@
+namespace bloodclot
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    let buf = std.bytes.Bytes.new()
+    try {
+        while std.sys.Stdio.read_in(mut buf)? > 0 {}
+        let text = buf.to_str()?
+        let out = if text.contains("\"op\":\"diff\"") || text.contains("\"op\": \"diff\"") {
+            diff_json(text)
+        } else {
+            analyze_json(text)
+        }
+        std.sys.Stdio.write_out(out)?
+        std.sys.Stdio.write_out("\n")?
+        0
+    } catch {
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("bloodclot: io"); 1 }
+        std.Malformed { .. } => {
+            try {
+                std.sys.Stdio.write_out("{\"ok\":false,\"error\":\"malformed payload\"}\n")?
+                0
+            } catch {
+                std.sys.IoError { .. } => 1
+            }
+        }
+    }
+}
